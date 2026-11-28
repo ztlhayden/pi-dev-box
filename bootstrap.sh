@@ -545,6 +545,24 @@ require_sudo_password() {
   rm -f "$tmp"
 }
 
+# The login message and apt both advertise Ubuntu Pro's ESM Apps. Almost nothing here comes from
+# Universe, which is all ESM Apps covers, so the box stays unattached and the ads stay off.
+# update-notifier's own switch is this flag file; it drops only the ESM lines, not the update count.
+ESM_MOTD_FLAG=/var/lib/update-notifier/hide-esm-in-motd
+
+hide_esm_ads() {
+  if [[ -e $ESM_MOTD_FLAG ]] && { ! has pro || pro config show 2>/dev/null | grep -Eq '^apt_news +False'; }; then
+    log "Ubuntu Pro ads already hidden"
+    return
+  fi
+
+  log "Hiding Ubuntu Pro ads at login and in apt"
+  sudo touch "$ESM_MOTD_FLAG"
+  has pro && sudo pro config set apt_news=false >/dev/null
+  # Rewrite the cached login message now rather than at the next apt update.
+  sudo /usr/lib/update-notifier/update-motd-updates-available --force
+}
+
 main() {
   preflight
   base_packages
@@ -565,6 +583,7 @@ main() {
   vscode_extensions
   firewall
   harden_ssh
+  hide_esm_ads
   require_sudo_password
   log "Done"
 }
