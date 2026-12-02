@@ -27,15 +27,22 @@ From the Indy-Center GitHub organisation. `/projects/` on the docs site is the f
 
 | Folder | What it is |
 | --- | --- |
+| `airports-redirect-worker` | Worker redirecting airports.indy.center to the wiki's pilots section |
+| `bookings-worker` | Worker wrapping the ATC booking API (in development, not deployed) |
 | `brand-guide` | brand.flyindycenter.com: the brand guide's pages and the logo and mark files |
 | `community-website` | flyindycenter.com (SvelteKit): roster, events, feedback, partners, admin |
+| `design-system` | Indy Centerline, the design system's npm packages |
 | `developer-portal` | tech.flyindycenter.com, the team's engineering docs (Astro Starlight) |
-| `docker-infrastructure` | Traefik reverse-proxy config for the Vanderbilt VPS |
+| `docker-infrastructure` | Traefik and the backup runner for each VPS server |
+| `email-worker` | Worker sending ARTCC-wide email broadcasts to the roster |
 | `identity` | Sign-in Worker for `*.flyindycenter.com` (VATSIM Connect, sessions, RPC) |
 | `indy-larry` | Discord bot showing which ZID facilities are staffed on vNAS |
 | `indy-library` | Document library for pilots and controllers (SvelteKit on Workers) |
-| `payload` | Payload CMS at cms.flyindycenter.com, on the Vanderbilt VPS |
+| `moodle` | Moodle, Indy Center's learning management system, on ALEXANDRIA |
+| `payload` | Payload CMS at cms.flyindycenter.com, on ALEXANDRIA |
 | `postiz` | Social media scheduler for the events team |
 | `scheddy` | Session scheduling; a fork of ZTL's scheddy |
-| `teamspeak-server` | TeamSpeak 3 voice server, on the Vanderbilt VPS |
+| `status` | Worker at status.flyindycenter.com that checks sites and backups |
+| `teamspeak-server` | TeamSpeak 3 voice server, on ALEXANDRIA |
 | `training-tools` | training.flyindycenter.com: controller training management (SvelteKit) |
+| `wiki` | The Indy Center Wiki (Wiki.js) at wiki.flyindycenter.com, on ALEXANDRIA |
