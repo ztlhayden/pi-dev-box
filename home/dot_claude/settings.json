@@ -59,6 +59,10 @@
       }
     ]
   },
+  "statusLine": {
+    "type": "command",
+    "command": "~/.claude/statusline"
+  },
   "agentPushNotifEnabled": true,
   "autoMode": {
     "environment": [

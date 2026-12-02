@@ -1,0 +1,72 @@
+#!/usr/bin/python3
+"""Claude Code's status line, which also keeps the account's usage limits where agents can read them.
+
+Claude Code pipes a JSON object to this command on each new message. Its `rate_limits` (5-hour
+and weekly windows, claude.ai plans only, after a session's first answer) reach nothing else: no
+hook, variable or command gives them to an agent. So each time they are present, they are
+written to ~/.cache/claude-usage/limits.json with the time they were seen, for a run's
+orchestrator to read before it starts an agent:
+
+  {"seen_at": <epoch s>, "five_hour": {"used_percentage": 23.5, "resets_at": <epoch s>},
+   "seven_day": {...}}
+
+Limits are the account's, so whichever session wrote last is right. A window Claude Code leaves
+out (none yet, or past its reset) is left out here too. Prints one line: model, folder, limits.
+"""
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+LIMITS = Path.home() / ".cache/claude-usage/limits.json"
+WINDOWS = ("five_hour", "seven_day")
+
+
+def limits_of(status):
+    """The windows Claude Code sent, each with its percentage and reset; None when it sent none."""
+    sent = status.get("rate_limits") or {}
+    kept = {}
+    for name in WINDOWS:
+        window = sent.get(name)
+        if isinstance(window, dict) and isinstance(window.get("used_percentage"), (int, float)):
+            kept[name] = {"used_percentage": window["used_percentage"], "resets_at": window.get("resets_at")}
+    return kept or None
+
+
+def save(limits, now, path=LIMITS):
+    """Write atomically, so a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".limits-")
+    with os.fdopen(fd, "w") as out:
+        json.dump({"seen_at": int(now), **limits}, out)
+    os.replace(tmp, path)
+
+
+def line(status, limits):
+    model = (status.get("model") or {}).get("display_name") or ""
+    folder = Path((status.get("workspace") or {}).get("current_dir") or status.get("cwd") or "").name
+    parts = [p for p in (model, folder) if p]
+    if limits:
+        labels = {"five_hour": "5h", "seven_day": "7d"}
+        parts += [f"{labels[n]} {round(w['used_percentage'])}%" for n, w in limits.items()]
+    return " · ".join(parts)
+
+
+def main():
+    try:
+        status = json.load(sys.stdin)
+    except ValueError:
+        return
+    limits = limits_of(status)
+    if limits:
+        try:
+            save(limits, time.time())
+        except OSError:
+            pass  # the status line still shows; a reader sees the file go stale
+    print(line(status, limits))
+
+
+if __name__ == "__main__":
+    main()
