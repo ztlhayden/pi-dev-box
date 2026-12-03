@@ -1,0 +1,54 @@
+# Caddy for phone dev servers: https://<port>.<dev domain> opens localhost:<port> on the Pi.
+# No private values here: dev-proxy-run sets DEV_DOMAIN, DEV_ALLOWED_CLIENTS,
+# ACME_CHALLENGE_DOMAIN and CF_API_TOKEN from ~/.config/pi-dev-box when Caddy starts.
+# After editing this file: systemctl --user reload caddy.
+{
+	# Not localhost:2019, where any local process (or web page) could reach it.
+	admin unix/{$XDG_RUNTIME_DIR}/caddy-admin.sock|0600
+	# Only 443: ufw keeps 80 closed, and an unprivileged Caddy can't bind it anyway.
+	auto_https disable_redirects
+}
+
+# The certificate challenge's DNS name. An empty {$VAR} drops out of the line, which would leave
+# dns_challenge_override_domain with no argument, so dev-proxy-run sets ACME_CHALLENGE to pick
+# one of these: "delegated" when acme-challenge-domain names the challenge's own zone,
+# "own_zone" when it is missing and the challenge runs in the dev domain's zone.
+(acme_challenge_delegated) {
+	dns_challenge_override_domain {$ACME_CHALLENGE_DOMAIN}
+}
+(acme_challenge_own_zone) {
+}
+
+*.{$DEV_DOMAIN} {
+	# One wildcard certificate through Cloudflare's DNS challenge. Caddy reads the token from its
+	# environment when it starts, so it never appears in the adapted config or the admin API.
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		import acme_challenge_{$ACME_CHALLENGE}
+	}
+
+	route {
+		# Listed devices and loopback (agents' own checks) only, before any other answer.
+		@outsider not remote_ip {$DEV_ALLOWED_CLIENTS} 127.0.0.1 ::1
+		respond @outsider "This device may not open dev servers." 403
+
+		# The allowed ports; dev-url's list must match. Everything else stays unreachable.
+		@routed vars_regexp port {http.request.host} ^(30[0-9][0-9]|31[0-9][0-9]|517[3-9]|4321|6006|8787|8788)\.
+		route @routed {
+			# Origin becomes local only when it is this proxy's own address, so a page from any
+			# other site open on the phone still fails the dev server's cross-site checks.
+			@own_origin expression {http.request.header.Origin} == "https://" + {http.request.host}
+			request_header @own_origin Origin http://localhost:{re.port.1}
+			# Caddy keeps its default X-Forwarded-Host and X-Forwarded-Proto.
+			reverse_proxy localhost:{re.port.1} {
+				header_up Host localhost:{re.port.1}
+			}
+		}
+
+		respond "No dev server route for {http.request.host}." 404
+	}
+
+	handle_errors 502 {
+		respond "Nothing is listening on port {re.port.1} on the Pi." 502
+	}
+}

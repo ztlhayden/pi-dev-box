@@ -1,0 +1,18 @@
+# Caddy, the HTTPS proxy for phone dev servers. Enabled by bootstrap.sh once the local files in
+# ~/.config/pi-dev-box exist; dev-proxy-run reads them into the Caddyfile's environment.
+# After editing a local file: systemctl --user restart caddy. After the Caddyfile: reload.
+[Unit]
+Description=Caddy, the HTTPS proxy for phone dev servers
+
+[Service]
+Type=notify
+ExecStart=%h/.local/bin/dev-proxy-run run
+ExecReload=%h/.local/bin/dev-proxy-run reload
+Restart=on-failure
+RestartSec=5s
+# dev-proxy-run's exit status for a missing or empty local file: restarting won't help.
+RestartPreventExitStatus=78
+TimeoutStopSec=5s
+
+[Install]
+WantedBy=default.target

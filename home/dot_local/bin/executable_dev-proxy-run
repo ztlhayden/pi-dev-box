@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# dev-proxy-run: runs Caddy, the HTTPS proxy for phone dev servers, with the Caddyfile's values
+# read from the local files in ~/.config/pi-dev-box (kept out of the public repo):
+#   dev-domain            DEV_DOMAIN, one line
+#   dev-allowed-clients   DEV_ALLOWED_CLIENTS, one address or CIDR per line, joined by spaces
+#   acme-challenge-domain ACME_CHALLENGE_DOMAIN, optional: the delegated challenge name; sets
+#                         ACME_CHALLENGE to delegated, or own_zone when it is missing
+#   cloudflare-dns-token  CF_API_TOKEN, only for run and validate: the Caddyfile names it as
+#                         {env.CF_API_TOKEN}, which Caddy reads at start, so it never enters the
+#                         adapted config
+#
+# Usage: dev-proxy-run [run|reload|validate|adapt]   (default run; the caddy.service user unit
+# calls run and reload). PI_DEV_BOX_CONFIG, CADDY_BIN and DEV_PROXY_CADDYFILE point it elsewhere,
+# for checks.
+set -euo pipefail
+
+config="${PI_DEV_BOX_CONFIG:-$HOME/.config/pi-dev-box}"
+caddy="${CADDY_BIN:-$HOME/.local/bin/caddy}"
+caddyfile="${DEV_PROXY_CADDYFILE:-$HOME/.config/caddy/Caddyfile}"
+
+# Exit status 78 (configuration error) stops systemd from restarting the unit in a loop.
+fail() { printf 'dev-proxy-run: %s\n' "$*" >&2; exit 78; }
+
+# A file's values, blank lines and # comments dropped, joined by single spaces.
+values() {
+  local file=$config/$1 line words out=()
+  [[ -r $file ]] || return 0
+  while read -r line || [[ -n $line ]]; do
+    read -ra words <<<"${line%%#*}"
+    out+=("${words[@]}")
+  done <"$file"
+  printf '%s' "${out[*]}"
+}
+
+command=${1:-run}
+case $command in
+  run | reload | validate | adapt) ;;
+  *) fail "unknown command $command (run, reload, validate or adapt)" ;;
+esac
+
+DEV_DOMAIN=$(values dev-domain)
+[[ -n $DEV_DOMAIN ]] || fail "no domain in $config/dev-domain"
+[[ $DEV_DOMAIN != *" "* ]] || fail "more than one domain in $config/dev-domain"
+DEV_ALLOWED_CLIENTS=$(values dev-allowed-clients)
+[[ -n $DEV_ALLOWED_CLIENTS ]] || fail "no addresses in $config/dev-allowed-clients"
+ACME_CHALLENGE_DOMAIN=$(values acme-challenge-domain)
+[[ $ACME_CHALLENGE_DOMAIN != *" "* ]] || fail "more than one name in $config/acme-challenge-domain"
+# Picks the Caddyfile's challenge snippet: an empty {$VAR} can't leave a directive out by itself.
+ACME_CHALLENGE=$([[ -n $ACME_CHALLENGE_DOMAIN ]] && echo delegated || echo own_zone)
+export DEV_DOMAIN DEV_ALLOWED_CLIENTS ACME_CHALLENGE_DOMAIN ACME_CHALLENGE
+
+case $command in
+  run | validate)
+    CF_API_TOKEN=$(values cloudflare-dns-token)
+    [[ -n $CF_API_TOKEN ]] || fail "no token in $config/cloudflare-dns-token"
+    export CF_API_TOKEN
+    ;;
+  *) unset CF_API_TOKEN ;;
+esac
+
+[[ -x $caddy ]] || fail "no Caddy at $caddy (run bootstrap.sh)"
+args=("$command" --config "$caddyfile" --adapter caddyfile)
+[[ $command == reload ]] && args+=(--force)
+exec "$caddy" "${args[@]}"

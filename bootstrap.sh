@@ -266,8 +266,8 @@ skills_repo() {
 }
 
 # A nightly record of Claude Code usage in the notes repo's usage/ folder, written by
-# ~/.local/bin/claude-usage (from the dotfiles) in its own clone of the notes repo. Cron rather
-# than a systemd user timer: this user has no linger, so its timers stop while nobody is logged in.
+# ~/.local/bin/claude-usage (from the dotfiles) in its own clone of the notes repo. Cron, which
+# runs whether or not anyone is logged in, with or without linger (user_linger, below).
 USAGE_CRON='17 3 * * * PATH=/usr/local/bin:/usr/bin:/bin $HOME/.local/bin/claude-usage update >>$HOME/.local/state/claude-usage/log 2>&1 # claude-usage'
 
 usage_record() {
@@ -468,6 +468,108 @@ vscode_extensions() {
   done
 }
 
+# Caddy for phone dev servers, built with the Cloudflare DNS plugin it needs for the wildcard
+# certificate. Built with xcaddy in Caddy's own builder image, so Go stays off the host, rather
+# than fetched from Caddy's download service, which serves unsigned builds. Upgrade by bumping
+# both pins. CADDY_BIN moves the binary, for trying a build without touching the installed one.
+CADDY_VERSION=2.11.9
+CADDY_CLOUDFLARE_VERSION=v0.2.4
+CADDY_BIN="${CADDY_BIN:-$HOME/.local/bin/caddy}"
+
+caddy_build() {
+  if [[ -x $CADDY_BIN ]] \
+    && [[ "$("$CADDY_BIN" version 2>/dev/null)" == "v$CADDY_VERSION "* ]] \
+    && "$CADDY_BIN" list-modules 2>/dev/null | grep -qx dns.providers.cloudflare; then
+    log "Caddy $CADDY_VERSION with the Cloudflare plugin already installed"
+    return
+  fi
+
+  if ! docker info >/dev/null 2>&1; then
+    warn "Docker isn't answering; skipping the Caddy build (log in again for the docker group, then re-run)"
+    return
+  fi
+
+  log "Building Caddy $CADDY_VERSION with caddy-dns/cloudflare $CADDY_CLOUDFLARE_VERSION"
+  local tmp
+  tmp="$(mktemp -d)"
+  # The binary comes back on stdout, so file ownership is the same under rootful and rootless Docker.
+  if ! docker run --rm "caddy:$CADDY_VERSION-builder" sh -c \
+    "xcaddy build v$CADDY_VERSION --with github.com/caddy-dns/cloudflare@$CADDY_CLOUDFLARE_VERSION \
+      --output /tmp/caddy >&2 && cat /tmp/caddy" >"$tmp/caddy"; then
+    rm -rf "$tmp"
+    warn "the Caddy build failed; skipping it"
+    return
+  fi
+
+  chmod 755 "$tmp/caddy"
+  if ! "$tmp/caddy" list-modules | grep -qx dns.providers.cloudflare; then
+    rm -rf "$tmp"
+    warn "the built Caddy has no Cloudflare plugin; skipping it"
+    return
+  fi
+  mkdir -p "$(dirname "$CADDY_BIN")"
+  mv -f "$tmp/caddy" "$CADDY_BIN"
+  rm -rf "$tmp"
+}
+
+# Root-only parts of the dev proxy. Caddy runs as this user, so 443 has to be an unprivileged
+# port; nothing else listens below 1024 here but sshd, which binds as root regardless.
+UNPRIVILEGED_PORT_CONF=/etc/sysctl.d/60-unprivileged-https.conf
+
+unprivileged_https() {
+  local line='net.ipv4.ip_unprivileged_port_start=443'
+  if [[ "$(cat "$UNPRIVILEGED_PORT_CONF" 2>/dev/null)" == "$line" ]] \
+    && [[ "$(sysctl -n net.ipv4.ip_unprivileged_port_start)" == 443 ]]; then
+    log "Port 443 already open to unprivileged processes"
+    return
+  fi
+
+  log "Letting unprivileged processes listen on 443"
+  echo "$line" | sudo tee "$UNPRIVILEGED_PORT_CONF" >/dev/null
+  sudo sysctl -q -p "$UNPRIVILEGED_PORT_CONF"
+}
+
+# Keeps this user's systemd services (the dev proxy) running while nobody is logged in.
+user_linger() {
+  if [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" == yes ]]; then
+    log "Linger already on for $USER"
+    return
+  fi
+
+  log "Turning on linger for $USER"
+  sudo loginctl enable-linger "$USER"
+}
+
+# The dev proxy's service, from the dotfiles. It reads these local files when it starts, so the
+# domain, the devices and the token stay out of the public repo.
+DEV_CONFIG_DIR="$HOME/.config/pi-dev-box"
+
+dev_proxy() {
+  local file
+  for file in dev-domain dev-allowed-clients cloudflare-dns-token; do
+    if [[ ! -s $DEV_CONFIG_DIR/$file ]]; then
+      warn "no $DEV_CONFIG_DIR/$file; skipping the dev proxy (see the README, then re-run)"
+      return
+    fi
+  done
+  if [[ ! -x $CADDY_BIN || ! -f $HOME/.config/systemd/user/caddy.service ]]; then
+    warn "Caddy or its service is missing; skipping the dev proxy (apply the dotfiles, then re-run)"
+    return
+  fi
+
+  chmod 600 "$DEV_CONFIG_DIR/cloudflare-dns-token"
+  systemctl --user daemon-reload
+  if systemctl --user is-enabled --quiet caddy && systemctl --user is-active --quiet caddy; then
+    log "Dev proxy already running (restart it after changing a local file or Caddy)"
+    return
+  fi
+
+  log "Starting the dev proxy"
+  if ! systemctl --user enable --now caddy; then
+    warn "the dev proxy didn't start; see journalctl --user -u caddy"
+  fi
+}
+
 # The repo's own pre-push hook refuses pushes that carry the local files' values.
 PI_DEV_BOX_CLONE="$HOME/code/ztlhayden/pi-dev-box"
 
@@ -504,6 +606,8 @@ firewall() {
   while read -r subnet; do
     [[ -z $subnet || $subnet == \#* ]] && continue
     sudo ufw allow from "$subnet" to any port 22 proto tcp >/dev/null
+    # The dev proxy. Caddy itself admits only the devices in dev-allowed-clients.
+    sudo ufw allow from "$subnet" to any port 443 proto tcp >/dev/null
   done <"$SUBNETS_FILE"
 
   # Rules go in before the firewall is switched on, so the current SSH session is never cut off.
@@ -597,7 +701,11 @@ main() {
   docker_engine
   docker_group
   vscode_extensions
+  caddy_build
+  unprivileged_https
+  user_linger
   firewall
+  dev_proxy
   repo_leak_guard
   harden_ssh
   hide_esm_ads
@@ -605,4 +713,5 @@ main() {
   log "Done"
 }
 
-main "$@"
+# Sourced (by a check that calls one step), it only defines the steps.
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"
