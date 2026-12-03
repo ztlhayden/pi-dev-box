@@ -22,6 +22,8 @@ Pi's, not playwright-cli's.
 - **Sizes.** Tailwind v4's default breakpoints: phone 390×844 (below `sm`), tablet 768×1024
   (`md`), desktop 1280×800 (`xl`). In a project with its own breakpoints, pick widths inside its
   ranges. All three sizes when a change touches layout; phone alone for a small change.
+- **HTTPS.** A dev server's `dev-url <port>` address opens it through the phone proxy with a
+  trusted certificate, for phone-sized checks that need a secure context or the phone's own URL.
 - **A repo's own browser tests** can run on this Chromium: `$CHROMIUM_PATH` holds its path, for
   Playwright's `executablePath`. Leave `playwright install` unrun: it can delete other Chromium
   builds, breaking playwright-cli.

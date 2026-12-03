@@ -46,6 +46,15 @@ Three repositories are the exception: agents own them, and may push to `main` wi
 - Give each new git worktree its own install, with the repo's package manager (`pnpm install`, or `npm ci` where the lockfile is npm's). Vite's dev server refuses files outside the worktree, so a `node_modules` linked from the main checkout breaks the page's scripts.
 - Browser checks of your own work use `playwright-cli` (its skill). Before the first browser command read `~/.claude/skills/playwright-cli/references/this-machine.md`: which browser, sessions, local servers, sizes and screenshots on this machine.
 
+## Dev servers on the phone
+
+A Caddy proxy opens `localhost:<port>` at an HTTPS address the user's phone trusts, for ports 3000–3199 (3100–3199 are agents'), 5173–5179, 4321, 6006, 8787 and 8788. `dev-url` prints the addresses.
+
+- When the user wants to try something on the phone: start the server on its usual localhost binding at the port `dev-url --free` gives, read the port the server actually prints, and send them `dev-url <port>`'s URL. Stop the server when they are done, or at the end of the session if they don't say.
+- `dev-url` alone lists the servers running on those ports and the checkout each runs from. A server the user started by hand works at its own port's URL.
+- Dev URLs go to the user only. Commits, pull requests, issues and comments in any repo other than `~/code/ai-notes` say "run `dev-url <port>`" instead: several of the repos are public.
+- The dev server sees `Host: localhost:<port>`, the proxy's own `Origin` as `http://localhost:<port>`, and no `X-Forwarded-Host`, so its host checks pass with no project config. An app that builds absolute URLs from the request gets `localhost` ones; tell the user that is the proxy's limit, and leave the app repo as it is.
+
 ## Agent skills
 
 Shared by every project on this machine. The notes themselves are in the private notes repo, `~/code/ai-notes`; the conventions and scripts are the `project-notes` skill, `~/.claude/skills/project-notes/`.
