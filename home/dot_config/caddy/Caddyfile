@@ -44,9 +44,12 @@
 			# other site open on the phone still fails the dev server's cross-site checks.
 			@own_origin expression {http.request.header.Origin} == "https://" + {http.request.host}
 			request_header @own_origin Origin http://localhost:{re.port.1}
-			# Caddy keeps its default X-Forwarded-Host and X-Forwarded-Proto.
 			reverse_proxy localhost:{re.port.1} {
 				header_up Host localhost:{re.port.1}
+				# Next checks a server action's Origin against X-Forwarded-Host before Host, and its
+				# dev server accepts only a localhost Origin, so the public name can't be sent.
+				# X-Forwarded-Proto (https) stays.
+				header_up -X-Forwarded-Host
 			}
 		}
 
