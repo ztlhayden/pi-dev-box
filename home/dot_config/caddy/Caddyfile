@@ -25,6 +25,11 @@
 	tls {
 		dns cloudflare {env.CF_API_TOKEN}
 		import acme_challenge_{$ACME_CHALLENGE}
+		# Caddy's own check for the challenge record asks the zone's nameservers over port 53,
+		# which the home gateway intercepts and answers from its cache, so it never sees the
+		# record. Skip it and wait instead; Let's Encrypt checks from the internet.
+		propagation_timeout -1
+		propagation_delay 60s
 	}
 
 	route {
