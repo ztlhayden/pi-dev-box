@@ -8,10 +8,11 @@ cmd=$(jq -r '.tool_input.command // ""' <<<"$(cat)")
 
 home='(~|\$HOME|\$\{HOME\}|'"$HOME"')'
 files='\.ssh(/|\b)|\.npmrc\b|\.netrc\b|\.git-credentials\b|\.config/gh/hosts\.yml\b'
+files+='|\.claude/\.credentials\.json\b|\.config/pi-dev-box/cloudflare-dns-token\b'
 grep -Eq "$home/($files)" <<<"$cmd" || exit 0
 
 jq -n '{hookSpecificOutput: {
   hookEventName: "PreToolUse",
   permissionDecision: "deny",
-  permissionDecisionReason: "That file holds credentials (SSH keys, npm or GitHub tokens). Leave it unread; if a task seems to need it, ask the user."
+  permissionDecisionReason: "That file holds credentials (SSH keys, npm, GitHub, Claude or Cloudflare tokens). Leave it unread; if a task seems to need it, ask the user."
 }}'

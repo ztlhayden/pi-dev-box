@@ -35,7 +35,9 @@
       "Read(~/.npmrc)",
       "Read(~/.netrc)",
       "Read(~/.git-credentials)",
-      "Read(~/.config/gh/hosts.yml)"
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.config/pi-dev-box/cloudflare-dns-token)"
     ]
   },
   "hooks": {
