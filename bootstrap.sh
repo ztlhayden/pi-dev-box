@@ -606,8 +606,10 @@ firewall() {
   while read -r subnet; do
     [[ -z $subnet || $subnet == \#* ]] && continue
     sudo ufw allow from "$subnet" to any port 22 proto tcp >/dev/null
-    # The dev proxy. Caddy itself admits only the devices in dev-allowed-clients.
+    # The dev proxy. Caddy itself admits only the devices in dev-allowed-clients. UDP too, for
+    # HTTP/3: Caddy offers it, and Safari, once offered, keeps trying it and hangs if it's dropped.
     sudo ufw allow from "$subnet" to any port 443 proto tcp >/dev/null
+    sudo ufw allow from "$subnet" to any port 443 proto udp >/dev/null
   done <"$SUBNETS_FILE"
 
   # Rules go in before the firewall is switched on, so the current SSH session is never cut off.
