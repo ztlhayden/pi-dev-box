@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# dev-url: phone URLs for dev servers on this Pi, through the Caddy dev proxy.
+# Read-only: it never starts, stops or binds anything.
+#
+#   dev-url <port>   the HTTPS URL that opens localhost:<port>
+#   dev-url          every routed port with a listener: port, its checkout, URL
+#   dev-url --free   the lowest agent port (3100-3199) with nothing listening
+#
+# Reads ~/.config/pi-dev-box/dev-domain. For checks, PI_DEV_BOX_CONFIG moves that folder and
+# DEV_PROXY_ADDRESS (default 127.0.0.1:443) moves the proxy whose certificate is checked.
+set -uo pipefail
+
+config="${PI_DEV_BOX_CONFIG:-$HOME/.config/pi-dev-box}"
+proxy="${DEV_PROXY_ADDRESS:-127.0.0.1:443}"
+
+usage() {
+  echo "usage: dev-url [<port> | --free]" >&2
+  exit 2
+}
+
+# The ports Caddy forwards; ~/.config/caddy/Caddyfile's host regex must match.
+routed() {
+  local p=$((10#$1))
+  ((p >= 3000 && p <= 3199)) || ((p >= 5173 && p <= 5179)) \
+    || ((p == 4321 || p == 6006 || p == 8787 || p == 8788))
+}
+
+domain=""
+if [[ -r $config/dev-domain ]]; then
+  read -r domain _ < <(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$config/dev-domain")
+fi
+if [[ -z $domain ]]; then
+  echo "dev-url: phone dev servers are not set up (no ~/.config/pi-dev-box/dev-domain)." >&2
+  exit 1
+fi
+
+# "<port> <pid>" for each listening TCP port, lowest first; pid is empty for another user's.
+listeners() {
+  ss -tlnpH 2>/dev/null | awk '{
+    port = $4; sub(/.*:/, "", port)
+    pid = ""
+    if (match($0, /pid=[0-9]+/)) pid = substr($0, RSTART + 4, RLENGTH - 4)
+    if (!(port in seen) || (seen[port] == "" && pid != "")) seen[port] = pid
+  } END { for (p in seen) print p, seen[p] }' | sort -n
+}
+
+# Where a listener runs from: relative to ~/code, ~-relative, or ? when it can't be read.
+checkout() {
+  local dir
+  [[ -n $1 ]] && dir=$(readlink "/proc/$1/cwd" 2>/dev/null) || { echo "?"; return; }
+  case $dir in
+    "$HOME/code") echo "." ;;
+    "$HOME/code/"*) echo "${dir#"$HOME/code/"}" ;;
+    "$HOME" | "$HOME/"*) echo "~${dir#"$HOME"}" ;;
+    *) echo "$dir" ;;
+  esac
+}
+
+# Warns on stderr when Caddy is down or its certificate is close to expiring. Never fails.
+check_certificate() {
+  local name=$1 host=${proxy%:*} port=${proxy##*:} pem end
+  if ! timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$port" 2>/dev/null; then
+    echo "Warning: Caddy is not answering on 443 (systemctl --user status caddy)." >&2
+    return
+  fi
+  pem=$(timeout 5 openssl s_client -connect "$proxy" -servername "$name" </dev/null 2>/dev/null \
+    | openssl x509 2>/dev/null)
+  if [[ -z $pem ]]; then
+    echo "Warning: Caddy serves no dev certificate yet; check its log (journalctl --user -u caddy)." >&2
+    return
+  fi
+  if ! openssl x509 -noout -checkend $((14 * 86400)) <<<"$pem" >/dev/null; then
+    end=$(openssl x509 -noout -enddate <<<"$pem")
+    end=$(date -d "${end#notAfter=}" +%Y-%m-%d)
+    echo "Warning: the dev certificate expires on $end; check Caddy's renewal (journalctl --user -u caddy)." >&2
+  fi
+}
+
+case ${1-} in
+  --free)
+    (($# == 1)) || usage
+    used=" $(listeners | awk '{printf "%s ", $1}')"
+    for ((p = 3100; p <= 3199; p++)); do
+      [[ $used == *" $p "* ]] && continue
+      echo "$p"
+      exit 0
+    done
+    echo "No free port in 3100–3199." >&2
+    exit 1
+    ;;
+  "")
+    rows=""
+    while read -r port pid; do
+      [[ -n $port ]] && routed "$port" || continue
+      rows+="$port"$'\t'"$(checkout "$pid")"$'\t'"https://$port.$domain"$'\n'
+    done < <(listeners)
+    if [[ -z $rows ]]; then
+      echo "No dev servers are listening on routed ports."
+    else
+      printf '%s' "$rows" | column -t -s $'\t'
+    fi
+    check_certificate "3100.$domain"
+    ;;
+  -*) usage ;;
+  *)
+    (($# == 1)) && [[ $1 =~ ^[0-9]{1,5}$ ]] || usage
+    if ! routed "$1"; then
+      echo "Port $1 is not routed; use 3100–3199." >&2
+      exit 1
+    fi
+    echo "https://$((10#$1)).$domain"
+    check_certificate "$((10#$1)).$domain"
+    ;;
+esac
