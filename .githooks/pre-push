@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# pre-push: refuses a push whose commits carry a private value. This repo is public; the dev
+# domain, the devices and networks allowed in, and this machine's addresses stay in local files
+# under ~/.config/pi-dev-box (PI_DEV_BOX_CONFIG moves the folder, for checks). Checked: each new
+# commit's message and the lines it adds. Missing files are skipped. Values are never printed.
+# bootstrap.sh turns it on with `git config core.hooksPath .githooks`.
+set -euo pipefail
+
+config="${PI_DEV_BOX_CONFIG:-$HOME/.config/pi-dev-box}"
+sources=(dev-domain acme-challenge-domain dev-allowed-clients ssh-allowed-subnets)
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# One pattern file per source: its values, and each CIDR's address on its own.
+for source in "${sources[@]}"; do
+  [[ -r $config/$source ]] || continue
+  while read -r line || [[ -n $line ]]; do
+    read -ra words <<<"${line%%#*}"
+    for word in "${words[@]}"; do
+      printf '%s\n' "$word"
+      [[ $word == */* ]] && printf '%s\n' "${word%/*}"
+    done
+  done <"$config/$source" >"$tmp/$source"
+  [[ -s $tmp/$source ]] || rm -f "$tmp/$source"
+done
+# This machine's own IPv4 addresses, leaving out Docker's bridges.
+ip -4 -o addr show scope global 2>/dev/null \
+  | awk '$2 !~ /^(docker|br-|veth)/ { split($4, a, "/"); print a[1] }' >"$tmp/own" || true
+[[ -s $tmp/own ]] || rm -f "$tmp/own"
+
+# The source whose value appears in stdin, if any. Whole words only, so 10.0.0.5 isn't 10.0.0.50.
+leak() {
+  local text pattern
+  text=$(cat)
+  for pattern in "$tmp"/*; do
+    [[ -e $pattern ]] || return 1
+    if grep -qiwF -f "$pattern" <<<"$text"; then
+      basename "$pattern"
+      return 0
+    fi
+  done
+  return 1
+}
+
+refuse() {
+  local commit=$1 where=$2 source=$3
+  if [[ $source == own ]]; then
+    echo "Push refused: $commit ($where) contains one of this machine's own addresses." >&2
+  else
+    echo "Push refused: $commit ($where) contains a private value from ~/.config/pi-dev-box/$source." >&2
+  fi
+  refused=1
+}
+
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+refused=0
+while read -r _ local_sha _ remote_sha; do
+  [[ $local_sha == "$zero" ]] && continue
+  if [[ $remote_sha == "$zero" ]] || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    commits=$(git rev-list "$local_sha" --not --remotes)
+  else
+    commits=$(git rev-list "$remote_sha..$local_sha")
+  fi
+  for commit in $commits; do
+    short=$(git rev-parse --short "$commit")
+    if source=$(git log -1 --format=%B "$commit" | leak); then
+      refuse "$short" '"message"' "$source"
+    fi
+    while IFS= read -r -d '' file; do
+      if source=$(git show --format= --unified=0 --no-color --no-ext-diff \
+        --diff-merges=first-parent "$commit" -- "$file" \
+        | grep '^+' | grep -v '^+++ ' | leak); then
+        refuse "$short" "$file" "$source"
+      fi
+    done < <(git diff-tree -z --no-commit-id --name-only -r --root --diff-merges=first-parent "$commit")
+  done
+done
+
+exit "$refused"

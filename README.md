@@ -49,6 +49,7 @@ A few steps involve credentials or details that are kept out of this repo, so th
 | Docker Engine | From Docker's apt repository, with the compose and buildx plugins; adds the user to the `docker` group | Ubuntu's `docker.io` package lags behind and does not include the plugins |
 | VS Code extensions | Installs any extension in the list that the VS Code server is missing | Extensions run on the Pi, so a rebuilt Pi would otherwise come back without them; skipped until Remote-SSH has connected once |
 | Firewall | ufw allows SSH only from subnets listed in a file kept on the machine | Network details stay out of this public repo; skipped if the file is missing |
+| Leak guard | Points this repo's clone at its own hooks (`.githooks`) | Its `pre-push` hook refuses commits that carry the local files' values or the Pi's addresses |
 | Key-only SSH | Turns off password and root login | Skipped if no SSH key is authorised, so it cannot lock the owner out |
 | sudo password | Overrides the image's passwordless sudo | An unattended process cannot use `sudo`; skipped if the user has no password yet, which would otherwise lock sudo for good |
 
@@ -73,6 +74,7 @@ Automatic security updates are already on by default in Ubuntu Server, so the sc
 | `home/dot_claude/skills/playwright-cli/` | `~/.claude/skills/playwright-cli/` | The skill that `playwright-cli install --skills claude` generates for the pinned version, kept unedited so it can be regenerated on upgrade; rules for using it on this machine are in `CLAUDE.md` |
 | `home/dot_playwright/cli.config.json.tmpl` | `~/.playwright/cli.config.json` | Global `playwright-cli` config: Chromium with its sandbox on, and output under `~/.cache/playwright-cli/` so check screenshots stay out of repos |
 | `home/code/Indy-Center/CLAUDE.md` | `~/code/Indy-Center/CLAUDE.md` | Loaded for every Indy Center repo: lists the repos cloned there, points Claude Code at the team docs at tech.flyindycenter.com, and has it use each repo's own package manager, named by its lockfile, rather than the machine-wide pnpm rule |
+| `.githooks/pre-push` | (not applied) | Refuses a push whose commit messages or added lines contain a value from `dev-domain`, `acme-challenge-domain`, `dev-allowed-clients` or `ssh-allowed-subnets`, or one of the Pi's own addresses, without printing it |
 | `tests/` | (not applied) | Tests for the scripts under `home/`: `python3 -m unittest discover tests` |
 
 Project-level config (ESLint, Prettier, Vitest, Node version) is deliberately not here. It belongs in each project's repository so it travels with the code. The extension list is the machine-wide set; a project can still recommend its own in `.vscode/extensions.json`.

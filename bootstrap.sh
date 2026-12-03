@@ -468,6 +468,22 @@ vscode_extensions() {
   done
 }
 
+# The repo's own pre-push hook refuses pushes that carry the local files' values.
+PI_DEV_BOX_CLONE="$HOME/code/ztlhayden/pi-dev-box"
+
+repo_leak_guard() {
+  if [[ ! -d $PI_DEV_BOX_CLONE/.git ]]; then
+    warn "no clone at $PI_DEV_BOX_CLONE; skipping its pre-push hook"
+    return
+  fi
+  if [[ "$(git -C "$PI_DEV_BOX_CLONE" config --get core.hooksPath)" == .githooks ]]; then
+    log "pi-dev-box's pre-push hook already on"
+    return
+  fi
+  git -C "$PI_DEV_BOX_CLONE" config core.hooksPath .githooks
+  log "pi-dev-box's pre-push hook on"
+}
+
 # SSH is allowed only from the subnets in this file (one CIDR per line). The file stays on
 # the machine, which keeps network details out of the public repo.
 SUBNETS_FILE="$HOME/.config/pi-dev-box/ssh-allowed-subnets"
@@ -582,6 +598,7 @@ main() {
   docker_group
   vscode_extensions
   firewall
+  repo_leak_guard
   harden_ssh
   hide_esm_ads
   require_sudo_password
